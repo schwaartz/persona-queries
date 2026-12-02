@@ -37,7 +37,8 @@ QUERY_FIELDS = [
 LANGUAGES = {"en": ("English", "Someone who", "this person"), "nl": ("Dutch", "Iemand die", "deze persoon")}
 
 PROMPT = """Write ONE short persona retrieval query in {language}.
-Start with '{opening}'. Use {min_words}–{max_words} words, one sentence, and plain language.
+Start with '{opening}'. Aim for 15–25 words (never more than {max_words}), one sentence, plain language:
+one short fact from each field, leave out the rest.
 Combine exactly TWO concrete facts: one from each of the TWO supplied source fields.
 Describe a person with those traits, not a fictional scenario or a search procedure.
 Stay literal about the facts, but use new wording. Do not add reasons, emotions,
