@@ -5,8 +5,8 @@
 Two LLM auditors (Claude and GPT) labelled 500 Nemotron personas (250 Dutch, 250
 English) for four error categories as present / absent / uncertain. A human then made
 the final decision per persona and category (review.json): flagged contradictions and
-real-world references were checked by hand, the other categories were accepted
-automatically from the agents' flags.
+real-world references were checked by hand, and review.json records for every decision
+whether it was made by hand or accepted automatically from the agents' flags.
 
 Writes CSV tables and figures to audit/results/.
 """
@@ -38,7 +38,10 @@ def wilson(errors, n, z=1.959963984540054):
     p = errors / n
     center = (p + z * z / (2 * n)) / (1 + z * z / n)
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return max(0, center - half), min(1, center + half)
+    # At 0 or n errors the bound is exactly 0 or 1; computing it leaves a rounding error.
+    low = 0.0 if errors == 0 else max(0, center - half)
+    high = 1.0 if errors == n else min(1, center + half)
+    return low, high
 
 
 def cohen_kappa(pairs):
@@ -104,9 +107,10 @@ def main():
     write_csv("agreement.csv", agreement)
 
     # Final review: how many agent flags were confirmed, and who decided.
-    decisions = []
+    decisions, flagged_by_hand = [], {}
     for category in categories:
         flagged = [r for r in review if any(agents[a][r["item_id"]][category] != "absent" for a in AGENTS)]
+        flagged_by_hand[category] = sum(r["decision_origin"][category] == "human" for r in flagged)
         origins = [r["decision_origin"][category] for r in review]
         decisions.append({"category": category, "flagged_by_an_agent": len(flagged),
                           "confirmed": sum(r["labels"][category] for r in flagged),
@@ -153,9 +157,11 @@ def main():
     rejected = [row["rejected"] for row in decisions]
     ax.barh(range(len(categories)), confirmed, color="#1b6b64", label="Confirmed")
     ax.barh(range(len(categories)), rejected, left=confirmed, color="#dc8b2d", label="Rejected")
-    for i, row in enumerate(decisions):
-        how = "by hand" if row["human_decisions"] else "automatically"
-        ax.text(row["flagged_by_an_agent"] + 3, i, f"{row['confirmed']}/{row['flagged_by_an_agent']} {how}", va="center")
+    for i, (category, row) in enumerate(zip(categories, decisions)):
+        by_hand = flagged_by_hand[category]
+        how = (" by hand" if by_hand == row["flagged_by_an_agent"] else " automatically" if by_hand == 0
+               else f", {by_hand} by hand")
+        ax.text(row["flagged_by_an_agent"] + 3, i, f"{row['confirmed']}/{row['flagged_by_an_agent']}{how}", va="center")
     ax.set(yticks=range(len(categories)), yticklabels=[TITLES[c] for c in categories],
            xlim=(0, max(r["flagged_by_an_agent"] for r in decisions) * 1.3),
            xlabel="Personas flagged by at least one auditor", title="Final decision on flagged personas")
