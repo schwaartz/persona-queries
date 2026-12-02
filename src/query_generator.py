@@ -63,18 +63,19 @@ def subject_name(persona: dict) -> str | None:
 
     A heuristic: Nemotron has no name column. It finds a name for 99.9% of the personas;
     it returns None when the summary does not start with a name ("A reserved woman from
-    ...") or the name has an unusual particle ("Op 'T Eynde"), and in a few English
-    summaries it includes an age ("Nineteen-year-old Silke Mauroy").
+    ...") or the name has an unusual particle ("Op 'T Eynde"). A leading age, as in
+    "Nineteen-year-old Silke Mauroy is ...", is dropped.
     """
     match = re.match(r"^([A-ZÀ-ÖØ-Þ][^\n.!?]{0,80}?)\s+(?:is|works|werkt)\b", str(persona.get("persona", "")))
     if not match:
         return None
-    words = match[1].split()
+    name = re.sub(r"^\S+-year-old\s+", "", match[1].strip(), flags=re.I)  # "Nineteen-year-old Silke Mauroy"
+    words = name.split()
     if not 2 <= len(words) <= 5 or words[0].lower() in {"this", "the", "a", "an", "deze", "de", "het"}:
         return None
     if not all(w[0].isupper() or w.lower() in {"de", "van", "der", "den", "von"} for w in words):
         return None
-    return match[1].strip()
+    return name
 
 
 def hide_name(text: str, name: str, reference: str) -> str:
