@@ -109,7 +109,10 @@ def copies_source(source: str, query: str) -> bool:
 
 def problem_with(query: str, fields: list[str], persona: dict) -> str | None:
     """A short description of what is wrong with the query, or None if it passes."""
-    if not MIN_WORDS <= len(query.split()) <= MAX_WORDS:
+    words = len(query.split())
+    if words < MIN_WORDS:
+        return f"Lengthen to {MIN_WORDS}–{MAX_WORDS} words, using only facts from the two fields."
+    if words > MAX_WORDS:
         return f"Shorten to {MIN_WORDS}–{MAX_WORDS} words, preserving the supported facts and adding nothing."
     name = subject_name(persona)
     if name and any(re.search(rf"\b{re.escape(n)}\b", query, re.I) for n in (name, name.split()[0])):
@@ -183,7 +186,7 @@ class QueryGenerator:
                         {"role": "user", "content": json.dumps({f: anonymous[f] for f in pair}, ensure_ascii=False)}]
             if feedback:
                 messages += [{"role": "assistant", "content": json.dumps({"query": previous}, ensure_ascii=False)},
-                             {"role": "user", "content": "Correct this factual issue using only the two fields: " + feedback}]
+                             {"role": "user", "content": "Fix this problem using only the two fields: " + feedback}]
             return self.ask(messages)
 
         queries = [write_query(pair) for pair in field_pairs]
