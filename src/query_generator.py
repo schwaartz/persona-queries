@@ -175,9 +175,10 @@ class QueryGenerator:
                 if isinstance(value, str):
                     anonymous[field] = hide_name(value, name, reference)
 
-        fields = [f for f in QUERY_FIELDS if f in persona]
+        # Empty fields are skipped: a query cannot combine a fact from an empty field.
+        fields = [f for f in QUERY_FIELDS if str(persona.get(f) or "").strip()]
         if len(fields) < 6:
-            raise ValueError("Need at least six narrative fields for three queries.")
+            raise ValueError("Need at least six non-empty narrative fields for three queries.")
         random.Random(f"{self.seed}:{persona['uuid']}").shuffle(fields)
         field_pairs = [fields[0:2], fields[2:4], fields[4:6]]
 
