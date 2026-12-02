@@ -1199,14 +1199,14 @@
       "labels": {
         "contradictory_information": false,
         "language_defect": true,
-        "broken_or_missing_content": true,
+        "broken_or_missing_content": false,
         "incorrect_real_world_reference": false
       },
       "notes": "",
       "decision_origin": {
         "contradictory_information": "automatic_agent_absence",
         "language_defect": "automatic_agent_acceptance",
-        "broken_or_missing_content": "automatic_agent_acceptance",
+        "broken_or_missing_content": "human",
         "incorrect_real_world_reference": "automatic_agent_absence"
       }
     },
@@ -2527,14 +2527,14 @@
       "labels": {
         "contradictory_information": true,
         "language_defect": true,
-        "broken_or_missing_content": true,
+        "broken_or_missing_content": false,
         "incorrect_real_world_reference": false
       },
       "notes": "",
       "decision_origin": {
         "contradictory_information": "human",
         "language_defect": "automatic_agent_acceptance",
-        "broken_or_missing_content": "automatic_agent_acceptance",
+        "broken_or_missing_content": "human",
         "incorrect_real_world_reference": "human"
       }
     },
@@ -7286,7 +7286,7 @@
       "decision_origin": {
         "contradictory_information": "human",
         "language_defect": "automatic_agent_absence",
-        "broken_or_missing_content": "automatic_agent_acceptance",
+        "broken_or_missing_content": "human",
         "incorrect_real_world_reference": "human"
       }
     },
