@@ -37,7 +37,8 @@ QUERY_FIELDS = [
 LANGUAGES = {"en": ("English", "Someone who", "this person"), "nl": ("Dutch", "Iemand die", "deze persoon")}
 
 PROMPT = """Write ONE short persona retrieval query in {language}.
-Start with '{opening}'. Use {min_words}–{max_words} words, one sentence, and plain language.
+Start with '{opening}'. Aim for 15–25 words (never more than {max_words}), one sentence, plain language:
+one short fact from each field, leave out the rest.
 Combine exactly TWO concrete facts: one from each of the TWO supplied source fields.
 Describe a person with those traits, not a fictional scenario or a search procedure.
 Stay literal about the facts, but use new wording. Do not add reasons, emotions,
@@ -63,18 +64,34 @@ def subject_name(persona: dict) -> str | None:
 
     A heuristic: Nemotron has no name column. It finds a name for 99.9% of the personas;
     it returns None when the summary does not start with a name ("A reserved woman from
-    ...") or the name has an unusual particle ("Op 'T Eynde"), and in a few English
-    summaries it includes an age ("Nineteen-year-old Silke Mauroy").
+    ...") or the name has an unusual particle ("Op 'T Eynde"). A leading age, as in
+    "Nineteen-year-old Silke Mauroy is ...", is dropped.
     """
     match = re.match(r"^([A-ZÀ-ÖØ-Þ][^\n.!?]{0,80}?)\s+(?:is|works|werkt)\b", str(persona.get("persona", "")))
     if not match:
         return None
-    words = match[1].split()
+    name = re.sub(r"^\S+-year-old\s+", "", match[1].strip(), flags=re.I)  # "Nineteen-year-old Silke Mauroy"
+    words = name.split()
     if not 2 <= len(words) <= 5 or words[0].lower() in {"this", "the", "a", "an", "deze", "de", "het"}:
         return None
     if not all(w[0].isupper() or w.lower() in {"de", "van", "der", "den", "von"} for w in words):
         return None
-    return match[1].strip()
+    return name
+
+
+def hide_name(text: str, name: str, reference: str) -> str:
+    """Replace the full name, and the first name on its own, with `reference` ("this person").
+
+    The reference is capitalized where the name started a sentence.
+    """
+    def replace(match):
+        before = match.string[:match.start()].rstrip()
+        starts_sentence = not before or before[-1] in ".!?:;\n\"'“("
+        return reference[0].upper() + reference[1:] if starts_sentence else reference
+
+    text = re.sub(rf"\b{re.escape(name)}\b", replace, text)
+    # The first name alone, unless a capitalized word follows (then it is probably someone else's full name).
+    return re.sub(rf"\b{re.escape(name.split()[0])}\b(?!\s+[A-ZÀ-ÖØ-Þ])", replace, text)
 
 
 def copies_source(source: str, query: str) -> bool:
@@ -94,10 +111,15 @@ def copies_source(source: str, query: str) -> bool:
 
 def problem_with(query: str, fields: list[str], persona: dict) -> str | None:
     """A short description of what is wrong with the query, or None if it passes."""
-    if not MIN_WORDS <= len(query.split()) <= MAX_WORDS:
+    words = len(query.split())
+    if words < MIN_WORDS:
+        return f"Lengthen to {MIN_WORDS}–{MAX_WORDS} words, using only facts from the two fields."
+    if words > MAX_WORDS:
         return f"Shorten to {MIN_WORDS}–{MAX_WORDS} words, preserving the supported facts and adding nothing."
     name = subject_name(persona)
-    if name and any(re.search(rf"\b{re.escape(n)}\b", query, re.I) for n in (name, name.split()[0])):
+    # The first name is matched case-sensitively: names like "Elke" are also ordinary words ("elke week").
+    if name and (re.search(rf"\b{re.escape(name)}\b", query, re.I)
+                 or re.search(rf"\b{re.escape(name.split()[0])}\b", query)):
         return "Remove the subject's personal name from this query."
     if copies_source(" ".join(str(persona[f]) for f in fields), query):
         return "Query copies too much wording; reconstruct it using the same facts."
@@ -154,13 +176,12 @@ class QueryGenerator:
         if name:
             for field, value in persona.items():
                 if isinstance(value, str):
-                    value = re.sub(rf"\b{re.escape(name)}\b", reference, value)
-                    value = re.sub(rf"\b{re.escape(name.split()[0])}\b(?!\s+[A-ZÀ-ÖØ-Þ])", reference, value)
-                    anonymous[field] = value
+                    anonymous[field] = hide_name(value, name, reference)
 
-        fields = [f for f in QUERY_FIELDS if f in persona]
+        # Empty fields are skipped: a query cannot combine a fact from an empty field.
+        fields = [f for f in QUERY_FIELDS if str(persona.get(f) or "").strip()]
         if len(fields) < 6:
-            raise ValueError("Need at least six narrative fields for three queries.")
+            raise ValueError("Need at least six non-empty narrative fields for three queries.")
         random.Random(f"{self.seed}:{persona['uuid']}").shuffle(fields)
         field_pairs = [fields[0:2], fields[2:4], fields[4:6]]
 
@@ -170,7 +191,7 @@ class QueryGenerator:
                         {"role": "user", "content": json.dumps({f: anonymous[f] for f in pair}, ensure_ascii=False)}]
             if feedback:
                 messages += [{"role": "assistant", "content": json.dumps({"query": previous}, ensure_ascii=False)},
-                             {"role": "user", "content": "Correct this factual issue using only the two fields: " + feedback}]
+                             {"role": "user", "content": "Fix this problem using only the two fields: " + feedback}]
             return self.ask(messages)
 
         queries = [write_query(pair) for pair in field_pairs]

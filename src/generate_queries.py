@@ -93,12 +93,15 @@ def main():
         persona, started = personas[uuid], time.monotonic()
         try:
             queries = generator.generate(persona)
-        except (ValueError, RuntimeError, OSError) as error:
+        except OSError as error:
+            # A connection problem says nothing about the persona, so it is not recorded as rejected.
+            raise SystemExit(f"Cannot reach Ollama ({error}). Rerun the same command to resume.") from None
+        except (ValueError, RuntimeError) as error:
             append(failures, {"uuid": uuid, "language": args.language, "error": str(error)})
             print(f"[{i}/{len(todo)}] {uuid} rejected: {error}", flush=True)
             consecutive_failures += 1
             if consecutive_failures == 3:
-                raise SystemExit("Stopping after three failures in a row. Is Ollama running?")
+                raise SystemExit("Stopping after three rejected personas in a row. Is the model working?")
             continue
         consecutive_failures = 0
         append(output, {"uuid": uuid, "language": args.language,
