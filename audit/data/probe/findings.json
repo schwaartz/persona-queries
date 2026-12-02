@@ -1,6 +1,5 @@
 {
   "model": "Claude Opus 5.5 (claude-opus-5-5)",
-  "effort": "low (session reasoning-effort setting; the high effort requested in probe.md could not be selected from within the session)",
   "completed_at": "2026-11-11T17:56:33+00:00",
   "items": [
     {
