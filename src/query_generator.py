@@ -116,7 +116,9 @@ def problem_with(query: str, fields: list[str], persona: dict) -> str | None:
     if words > MAX_WORDS:
         return f"Shorten to {MIN_WORDS}–{MAX_WORDS} words, preserving the supported facts and adding nothing."
     name = subject_name(persona)
-    if name and any(re.search(rf"\b{re.escape(n)}\b", query, re.I) for n in (name, name.split()[0])):
+    # The first name is matched case-sensitively: names like "Elke" are also ordinary words ("elke week").
+    if name and (re.search(rf"\b{re.escape(name)}\b", query, re.I)
+                 or re.search(rf"\b{re.escape(name.split()[0])}\b", query)):
         return "Remove the subject's personal name from this query."
     if copies_source(" ".join(str(persona[f]) for f in fields), query):
         return "Query copies too much wording; reconstruct it using the same facts."
