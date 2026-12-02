@@ -77,6 +77,21 @@ def subject_name(persona: dict) -> str | None:
     return match[1].strip()
 
 
+def hide_name(text: str, name: str, reference: str) -> str:
+    """Replace the full name, and the first name on its own, with `reference` ("this person").
+
+    The reference is capitalized where the name started a sentence.
+    """
+    def replace(match):
+        before = match.string[:match.start()].rstrip()
+        starts_sentence = not before or before[-1] in ".!?:;\n\"'“("
+        return reference[0].upper() + reference[1:] if starts_sentence else reference
+
+    text = re.sub(rf"\b{re.escape(name)}\b", replace, text)
+    # The first name alone, unless a capitalized word follows (then it is probably someone else's full name).
+    return re.sub(rf"\b{re.escape(name.split()[0])}\b(?!\s+[A-ZÀ-ÖØ-Þ])", replace, text)
+
+
 def copies_source(source: str, query: str) -> bool:
     """True if the query reuses too much of the source wording."""
     if len(source.split()) < COPY_CHECK_MIN_SOURCE_WORDS:
@@ -154,9 +169,7 @@ class QueryGenerator:
         if name:
             for field, value in persona.items():
                 if isinstance(value, str):
-                    value = re.sub(rf"\b{re.escape(name)}\b", reference, value)
-                    value = re.sub(rf"\b{re.escape(name.split()[0])}\b(?!\s+[A-ZÀ-ÖØ-Þ])", reference, value)
-                    anonymous[field] = value
+                    anonymous[field] = hide_name(value, name, reference)
 
         fields = [f for f in QUERY_FIELDS if f in persona]
         if len(fields) < 6:
