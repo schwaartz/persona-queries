@@ -14,6 +14,20 @@ import re
 from urllib.request import Request, urlopen
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+# Sampling and context settings sent to Ollama with every request.
+OLLAMA_OPTIONS = {"num_ctx": 1536, "num_predict": 192, "num_batch": 128,
+                  "temperature": 0.7, "top_p": 0.9, "top_k": 20}
+
+# Mechanical checks on every query.
+MIN_WORDS, MAX_WORDS = 8, 35
+# Copying is only checked when the two source fields together have at least this many words.
+COPY_CHECK_MIN_SOURCE_WORDS = 40
+# A query copies its source if its character similarity to the source (difflib ratio) or
+# its share of word 4-grams that also occur in the source is above these limits.
+MAX_CHARACTER_SIMILARITY = 0.80
+MAX_SHARED_FOUR_GRAMS = 0.70
+# How often a failing query is sent back to the model before the persona is rejected.
+MAX_REPAIRS = 2
 
 # Narrative fields a query may draw from (the summary `persona` and `cultural_background` are left out).
 QUERY_FIELDS = [
@@ -23,7 +37,7 @@ QUERY_FIELDS = [
 LANGUAGES = {"en": ("English", "Someone who", "this person"), "nl": ("Dutch", "Iemand die", "deze persoon")}
 
 PROMPT = """Write ONE short persona retrieval query in {language}.
-Start with '{opening}'. Use 8–35 words, one sentence, and plain language.
+Start with '{opening}'. Use {min_words}–{max_words} words, one sentence, and plain language.
 Combine exactly TWO concrete facts: one from each of the TWO supplied source fields.
 Describe a person with those traits, not a fictional scenario or a search procedure.
 Stay literal about the facts, but use new wording. Do not add reasons, emotions,
@@ -45,7 +59,13 @@ def profile_text(persona: dict) -> str:
 
 
 def subject_name(persona: dict) -> str | None:
-    """The person's name, read from the start of the `persona` summary ("Jan Peeters is ...")."""
+    """The person's name, read from the start of the `persona` summary ("Jan Peeters is ...").
+
+    A heuristic: Nemotron has no name column. It finds a name for 99.9% of the personas;
+    it returns None when the summary does not start with a name ("A reserved woman from
+    ...") or the name has an unusual particle ("Op 'T Eynde"), and in a few English
+    summaries it includes an age ("Nineteen-year-old Silke Mauroy").
+    """
     match = re.match(r"^([A-ZÀ-ÖØ-Þ][^\n.!?]{0,80}?)\s+(?:is|works|werkt)\b", str(persona.get("persona", "")))
     if not match:
         return None
@@ -59,7 +79,7 @@ def subject_name(persona: dict) -> str | None:
 
 def copies_source(source: str, query: str) -> bool:
     """True if the query reuses too much of the source wording."""
-    if len(source.split()) < 40:
+    if len(source.split()) < COPY_CHECK_MIN_SOURCE_WORDS:
         return False
     similarity = difflib.SequenceMatcher(None, source.lower(), query.lower(), autojunk=False).ratio()
 
@@ -69,13 +89,13 @@ def copies_source(source: str, query: str) -> bool:
 
     source_grams, query_grams = set(four_grams(source)), four_grams(query)
     shared = sum(g in source_grams for g in query_grams) / max(1, len(query_grams))
-    return similarity > 0.80 or shared > 0.70
+    return similarity > MAX_CHARACTER_SIMILARITY or shared > MAX_SHARED_FOUR_GRAMS
 
 
 def problem_with(query: str, fields: list[str], persona: dict) -> str | None:
     """A short description of what is wrong with the query, or None if it passes."""
-    if not 8 <= len(query.split()) <= 35:
-        return "Shorten to 8–35 words, preserving the supported facts and adding nothing."
+    if not MIN_WORDS <= len(query.split()) <= MAX_WORDS:
+        return f"Shorten to {MIN_WORDS}–{MAX_WORDS} words, preserving the supported facts and adding nothing."
     name = subject_name(persona)
     if name and any(re.search(rf"\b{re.escape(n)}\b", query, re.I) for n in (name, name.split()[0])):
         return "Remove the subject's personal name from this query."
@@ -85,14 +105,20 @@ def problem_with(query: str, fields: list[str], persona: dict) -> str | None:
 
 
 class QueryGenerator:
+    """Writes the three queries of a persona with one Ollama model, in one language."""
+
     def __init__(self, model: str, language: str, seed: int = 42):
+        """`model` is an Ollama model name, `language` "nl" or "en"; `seed` fixes the sampling
+        and the field pairs, so a run can be reproduced."""
         self.model, self.language, self.seed = model, language, seed
 
     def ask(self, messages: list[dict]) -> str:
+        """Send one chat conversation to Ollama and return the query from its JSON answer.
+
+        Raises RuntimeError if the answer was cut off or is not the expected JSON.
+        """
         payload = {"model": self.model, "messages": messages, "format": SCHEMA, "think": False,
-                   "stream": False, "keep_alive": "15m",
-                   "options": {"num_ctx": 1536, "num_predict": 192, "num_batch": 128, "seed": self.seed,
-                               "temperature": 0.7, "top_p": 0.9, "top_k": 20}}
+                   "stream": False, "keep_alive": "15m", "options": {**OLLAMA_OPTIONS, "seed": self.seed}}
         request = Request(OLLAMA_HOST + "/api/chat", data=json.dumps(payload).encode(),
                           headers={"Content-Type": "application/json"})
         with urlopen(request, timeout=180) as response:
@@ -112,9 +138,15 @@ class QueryGenerator:
         urlopen(request, timeout=30).close()
 
     def generate(self, persona: dict) -> list[dict]:
-        """Three queries, each as {"query": ..., "source_fields": [field, field]}."""
+        """Three checked queries for one persona, each as {"query": ..., "source_fields": [field, field]}.
+
+        The persona's name is replaced in the input, the narrative fields are shuffled into
+        three pairs, and the model writes one query per pair. Queries that fail a check, or
+        repeat another query, are sent back with the problem up to MAX_REPAIRS times.
+        Raises RuntimeError if a query still fails after that.
+        """
         language, opening, reference = LANGUAGES[self.language]
-        system = PROMPT.format(language=language, opening=opening)
+        system = PROMPT.format(language=language, opening=opening, min_words=MIN_WORDS, max_words=MAX_WORDS)
 
         # Replace the person's name in the source so the model cannot copy it.
         anonymous = dict(persona)
@@ -133,6 +165,7 @@ class QueryGenerator:
         field_pairs = [fields[0:2], fields[2:4], fields[4:6]]
 
         def write_query(pair, previous=None, feedback=None):
+            """One query from two fields; with feedback, a repair of the previous attempt."""
             messages = [{"role": "system", "content": system},
                         {"role": "user", "content": json.dumps({f: anonymous[f] for f in pair}, ensure_ascii=False)}]
             if feedback:
@@ -141,7 +174,7 @@ class QueryGenerator:
             return self.ask(messages)
 
         queries = [write_query(pair) for pair in field_pairs]
-        for attempt in range(3):
+        for attempt in range(MAX_REPAIRS + 1):
             problems, seen = {}, set()
             for i, (query, pair) in enumerate(zip(queries, field_pairs)):
                 normalized = re.sub(r"\W+", " ", query.casefold()).strip()
@@ -152,7 +185,7 @@ class QueryGenerator:
                 seen.add(normalized)
             if not problems:
                 return [{"query": q, "source_fields": pair} for q, pair in zip(queries, field_pairs)]
-            if attempt == 2:
-                raise RuntimeError(f"Rejected after two repairs: {problems}")
+            if attempt == MAX_REPAIRS:
+                raise RuntimeError(f"Rejected after {MAX_REPAIRS} repairs: {problems}")
             for i, problem in problems.items():
                 queries[i] = write_query(field_pairs[i], queries[i], problem)
