@@ -60,6 +60,22 @@ This writes `data/hf/nl_BE.jsonl` and `data/hf/en_BE.jsonl`, the files of the pu
 dataset: one row per persona with its `uuid` and `query_1` to `query_3`. The profiles are
 left out, since they can be joined back from Nemotron-Personas-Belgium on `uuid`.
 
+## Runtime
+ 
+Measured on 2 December 2026 on one NVIDIA RTX 3080 (10 GB), with Ollama running
+`qwen3.5:9b` and the prompt on `main`:
+ 
+| Step | Personas | Wall-clock time |
+| --- | --- | --- |
+| `generate_queries.py --language nl --count 4000` | 4,000 (3,977 saved, 23 rejected) | about 3 h 35 min (≈ 3.2 s per persona) |
+| `generate_queries.py --language en --count 4000` | 4,000 (3,939 saved, 61 rejected) | about 2 h 15 min (≈ 2 s per persona) |
+| `export_dataset.py` | both languages | about 1 second |
+ 
+Both languages together take about 6 hours. Generation time scales roughly linearly
+with `--count`, and a stopped run resumes where it left off. The times leave out the
+one-time download of the Nemotron personas and the Ollama model, which depend on your
+connection. These are single measurements on one machine; other hardware will differ.
+
 ## Audit of the source personas
 
 Two LLM auditors (Claude and GPT) labelled 500 personas (250 Dutch, 250 English) for
